@@ -61,9 +61,10 @@ type VerifierConfig struct {
 // Identity is an authenticated token holder. It carries no authority by
 // itself; authorization maps Subject to a configured principal.
 type Identity struct {
-	Issuer  string
-	Subject string
-	Expiry  time.Time
+	Issuer       string
+	Subject      string
+	Expiry       time.Time
+	SessionStart time.Time
 }
 
 // Verifier is a resource-server bearer token verifier for compact JWS access
@@ -250,7 +251,34 @@ func (v *Verifier) claims(payload []byte) (Identity, error) {
 			return Identity{}, ErrScope
 		}
 	}
-	return Identity{Issuer: iss, Subject: sub, Expiry: exp}, nil
+	return Identity{Issuer: iss, Subject: sub, Expiry: exp, SessionStart: authorizationCodeSessionStart(c["amr"])}, nil
+}
+
+func authorizationCodeSessionStart(raw json.RawMessage) time.Time {
+	if firstByte(raw) != '[' {
+		return time.Time{}
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return time.Time{}
+	}
+	for _, entry := range entries {
+		if firstByte(entry) != '{' {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(entry, &fields) != nil {
+			continue
+		}
+		method, ok := str(fields["method"])
+		if !ok || method != "oauth_provider/authorization_code" {
+			continue
+		}
+		if created, ok := numericDate(fields["timestamp"]); ok {
+			return created
+		}
+	}
+	return time.Time{}
 }
 
 func singleAudience(raw json.RawMessage, want string) bool {
