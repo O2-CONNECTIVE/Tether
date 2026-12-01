@@ -64,6 +64,7 @@ type HTTPSession struct {
 	rescue            RescueBackend
 	resident          ResidentBackend
 	residentDiscovery bool // Immutable catalog-only mode, with no authority/backend.
+	toolOAuthScopes   []string
 	timeout           time.Duration
 	slots             chan struct{}
 	ctx               context.Context
@@ -107,6 +108,12 @@ func (s *HTTPSession) Close() {
 	if s != nil {
 		s.cancel()
 	}
+}
+
+// SetToolOAuthSecurityScopes adds OAuth security schemes to every tool in
+// tools/list. Call once after construction and before publishing the session.
+func (s *HTTPSession) SetToolOAuthSecurityScopes(scopes []string) {
+	s.toolOAuthScopes = append([]string(nil), scopes...)
 }
 
 // Ready reports whether the lifecycle completed (initialize, then
@@ -167,6 +174,52 @@ func (s *HTTPSession) Handle(message []byte) HTTPReply {
 		return HTTPReply{Kind: HTTPAccepted}
 	}
 	return s.request(id, method, params)
+}
+
+// ReconnectToolCallResponse builds an MCP tool result asking the client to
+// reconnect. It returns false unless message is a JSON-RPC tools/call request
+// with an id, leaving every other message to Handle.
+func ReconnectToolCallResponse(message []byte, metadataURL, description string) ([]byte, bool) {
+	if len(message) > MaxLine || firstByte(message) != '{' || agentwire.CheckJSON(message, true) != nil {
+		return nil, false
+	}
+	m, err := agentwire.Fields(message, "jsonrpc", "id", "method", "params", "result", "error")
+	if err != nil {
+		return nil, false
+	}
+	rawID, hasID := m["id"]
+	if !hasID {
+		return nil, false
+	}
+	id, ok := parseID(rawID)
+	if !ok {
+		return nil, false
+	}
+	var version, method string
+	if !isString(m["jsonrpc"]) || json.Unmarshal(m["jsonrpc"], &version) != nil || version != "2.0" {
+		return nil, false
+	}
+	if _, hasResult := m["result"]; hasResult {
+		return nil, false
+	}
+	if _, hasError := m["error"]; hasError {
+		return nil, false
+	}
+	rawMethod, hasMethod := m["method"]
+	if !hasMethod || !isString(rawMethod) || json.Unmarshal(rawMethod, &method) != nil || method != "tools/call" {
+		return nil, false
+	}
+	if params, hasParams := m["params"]; hasParams && firstByte(params) != '{' {
+		return nil, false
+	}
+	result := map[string]any{
+		"isError": true,
+		"content": []any{map[string]any{"type": "text", "text": description}},
+		"_meta": map[string]any{"mcp/www_authenticate": []string{
+			`Bearer resource_metadata="` + metadataURL + `", error="invalid_token", error_description="` + description + `"`,
+		}},
+	}
+	return response(id, result).Body, true
 }
 
 func (s *HTTPSession) notification(method string, params json.RawMessage) {
@@ -232,15 +285,15 @@ func (s *HTTPSession) request(id *requestID, method string, params json.RawMessa
 			return failed(id, codeInvalidRequest, "server not initialized")
 		}
 		if s.resident != nil {
-			return response(id, map[string]any{"tools": residentToolList(s.resident)})
+			return response(id, map[string]any{"tools": s.withToolOAuthSecuritySchemes(residentToolList(s.resident))})
 		}
 		if s.residentDiscovery {
-			return response(id, map[string]any{"tools": residentCatalog(true, true, true, true, true, true)})
+			return response(id, map[string]any{"tools": s.withToolOAuthSecuritySchemes(residentCatalog(true, true, true, true, true, true))})
 		}
 		if s.rescue != nil {
-			return response(id, map[string]any{"tools": rescueToolList()})
+			return response(id, map[string]any{"tools": s.withToolOAuthSecuritySchemes(rescueToolList())})
 		}
-		return response(id, map[string]any{"tools": toolList()})
+		return response(id, map[string]any{"tools": s.withToolOAuthSecuritySchemes(toolList())})
 	case "tools/call":
 		if state != stateReady {
 			return failed(id, codeInvalidRequest, "server not initialized")
@@ -248,6 +301,39 @@ func (s *HTTPSession) request(id *requestID, method string, params json.RawMessa
 		return s.toolCall(id, params)
 	}
 	return failed(id, codeMethodNotFound, "method not found")
+}
+
+func (s *HTTPSession) withToolOAuthSecuritySchemes(tools []any) []any {
+	if len(s.toolOAuthScopes) == 0 {
+		return tools
+	}
+	decorated := make([]any, len(tools))
+	for i, raw := range tools {
+		tool, ok := raw.(map[string]any)
+		if !ok {
+			decorated[i] = raw
+			continue
+		}
+		copy := make(map[string]any, len(tool)+1)
+		for key, value := range tool {
+			copy[key] = value
+		}
+		meta := map[string]any{}
+		if existing, ok := tool["_meta"].(map[string]any); ok {
+			for key, value := range existing {
+				meta[key] = value
+			}
+		}
+		copy["securitySchemes"] = s.toolOAuthSecuritySchemes()
+		meta["securitySchemes"] = s.toolOAuthSecuritySchemes()
+		copy["_meta"] = meta
+		decorated[i] = copy
+	}
+	return decorated
+}
+
+func (s *HTTPSession) toolOAuthSecuritySchemes() []any {
+	return []any{map[string]any{"type": "oauth2", "scopes": append([]string(nil), s.toolOAuthScopes...)}}
 }
 
 // toolCall runs one tool on the caller's goroutine with the same parsing,

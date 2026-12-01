@@ -55,6 +55,8 @@ gatewayはtokenを検証するだけで、authorization server、CA、token発�
 - 公開されたnative Workerでは、クライアントはtokenなしの`POST /mcp`に対する`401`と`resource_metadata` challengeから発見を始めます。
 - クライアントはchallengeのURLからRFC 9728 metadataを取得し、`authorization_servers`でOAuth認可サーバーを発見します。
 - OAuth認可後、クライアントは`Authorization: Bearer`付きで`/mcp`を再要求し、Go gatewayがtokenを検証します。
+- OAuth bearer方式のtools/listでは、各toolに`openid`・`email`・`offline_access`を要求するOAuth 2.0 security schemeを付けます。
+- IdPの`auth.sessions`は作成から720時間で期限となり、残り72時間未満のtools/callには、toolを実行せず再接続を促す200 result（`_meta["mcp/www_authenticate"]`付き）を返します。
 
 ### Cloudflare Access assertion方式（`cloudflare_access`）
 
@@ -111,6 +113,7 @@ Managed OAuthではclientはCloudflareからopaque access tokenを受け取り�
 | POST（parse error、batch、不正なid） | 400、JSON-RPC error |
 | POST（session headerのない`initialize`以外） | 400。sessionは作りません |
 | `initialize` | 有効なrescue routeを優先し、無ければオンラインの常駐へ束縛します。どちらも選べず`resident_only`でもない場合は認証済みrescue/discovery専用sessionです。session数が上限なら429（常駐sessionの置換条件は次の2行） |
+| OAuth sessionの期限まで72時間未満のtools/call | tool実行前に200 resultと`_meta["mcp/www_authenticate"]`で再接続を促します。sessionは終了せず、initialize・tools/list・notificationは通常通り処理します |
 | 常駐作業用の`initialize`時にsession数が上限 | そのprincipalの常駐sessionを1件終了して受け付けます。接続世代が現行と異なるものがあれば、その中で最後の利用が最も古い1件。なければ、現行世代の中で最後の利用が最も古い1件。常駐sessionが1件もなければ429。discovery専用sessionとrouteへ束縛したsessionは終了しません。作業の結果は接続世代ごとに照会するため、現行世代のsessionを終了しても、同じ世代の別のsessionから照会できます。現行と異なる世代のsessionを終了すると、その世代の結果は、同じ世代のsessionが残っている間しか照会できません |
 | 常駐の登録があるprincipalの、常駐が未接続の間の`initialize`時にsession数が上限 | 新しいsessionがdiscovery専用になる場合に限り、そのprincipalの常駐sessionのうち、最後の利用が最も古い1件を終了して受け付けます。常駐sessionが1件もなければ429。承認済みrouteへ束縛される`initialize`は何も終了せず429です。`initialize` の途中で常駐の接続状態が変わった場合は、何も終了せず503です。常駐が未接続の間は、常駐sessionはすべて現行と異なる世代なので、終了したsessionの世代の結果は、同じ世代のsessionが残っている間しか照会できません |
 | discovery専用sessionの妥当なtools/call | backendへ到達せず404で同sessionを破棄。不正な要求は400等で拒否し得る。新規initializeが必要。grantへ後付け束縛せず、commandを配送しない |
