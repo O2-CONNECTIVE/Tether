@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,12 @@ const (
 	// MetadataPrefix is the RFC 9728 protected resource metadata location.
 	MetadataPrefix = "/.well-known/oauth-protected-resource"
 	sessionIDBytes = 16
+	// Supabase Auth auth.sessions timebox, tracked in o2c-identity #228.
+	oauthSessionTimebox   = 720 * time.Hour
+	oauthReconnectWindow  = 72 * time.Hour
+	oauthReconnectMessage = "接続の期限が近づいています。再接続してください"
+	// Scopes recorded for the Tether ChatGPT connector in production auth.oauth_consents.
+	oauthConsentedScopes = "openid email offline_access"
 )
 
 func protectedResourceMetadata(resource *url.URL, v *Verifier) (string, []byte, error) {
@@ -84,7 +91,7 @@ func (g *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
 		plain(w, http.StatusBadRequest, "query parameters are not accepted; credentials are read from one request header only")
 		return
 	}
-	p := g.authorize(w, r)
+	p, sessionStart := g.authorize(w, r)
 	if p == nil {
 		return
 	}
@@ -144,6 +151,12 @@ func (g *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
 		plain(w, http.StatusNotFound, "unknown or ended MCP session; initialize a new one")
 		return
 	}
+	if !sessionStart.IsZero() && sessionStart.Add(oauthSessionTimebox).Sub(g.clock()) < oauthReconnectWindow {
+		if body, ok := mcpadapter.ReconnectToolCallResponse(body, g.metadataURL, oauthReconnectMessage); ok {
+			writeJSON(w, http.StatusOK, json.RawMessage(body))
+			return
+		}
+	}
 	reply := s.mcp.Handle(body)
 	if reply.EndSession {
 		g.mu.Lock()
@@ -175,35 +188,35 @@ func (g *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
 // verified subject as one configured principal (403). Session IDs, request
 // IDs and other headers never identify the caller. In Access mode only the
 // Access assertion is read; see authorizeAccess.
-func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request) *principal {
+func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request) (*principal, time.Time) {
 	if g.access != nil {
-		return g.authorizeAccess(w, r)
+		return g.authorizeAccess(w, r), time.Time{}
 	}
 	values := r.Header.Values("Authorization")
 	if len(values) == 0 {
 		g.challenge(w, http.StatusUnauthorized, "")
-		return nil
+		return nil, time.Time{}
 	}
 	scheme, token, found := strings.Cut(values[0], " ")
 	if len(values) != 1 || !found || !strings.EqualFold(scheme, "Bearer") || !token68(token) {
 		g.challenge(w, http.StatusUnauthorized, "invalid_token")
-		return nil
+		return nil, time.Time{}
 	}
 	id, err := g.verifier.Verify(token)
 	switch {
 	case errors.Is(err, ErrScope):
 		g.challenge(w, http.StatusForbidden, "insufficient_scope")
-		return nil
+		return nil, time.Time{}
 	case err != nil:
 		g.challenge(w, http.StatusUnauthorized, "invalid_token")
-		return nil
+		return nil, time.Time{}
 	}
 	p := g.bySubject[id.Subject]
 	if p == nil {
 		plain(w, http.StatusForbidden, "the authenticated subject is not a configured principal")
-		return nil
+		return nil, time.Time{}
 	}
-	return p
+	return p, id.SessionStart
 }
 
 // authorizeAccess requires exactly one valid Access assertion and maps its
@@ -307,6 +320,15 @@ func (g *Gateway) initialize(w http.ResponseWriter, p *principal, body []byte) {
 	if err != nil {
 		plain(w, http.StatusInternalServerError, "internal error")
 		return
+	}
+	if g.metadataURL != "" {
+		scopes := strings.Fields(oauthConsentedScopes)
+		// A required scope the consent lacks is declared too, so a token from
+		// the reconnect still passes the scope check.
+		if required := g.verifier.Scope(); required != "" && !slices.Contains(scopes, required) {
+			scopes = append(scopes, required)
+		}
+		mcp.SetToolOAuthSecurityScopes(scopes)
 	}
 	reply := mcp.Handle(body)
 	if !reply.Initialized {
