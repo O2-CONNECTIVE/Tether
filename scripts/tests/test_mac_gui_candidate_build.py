@@ -54,7 +54,6 @@ class GuiCandidateBuildTests(unittest.TestCase):
         self.producer_revision, self.producer_tree = self.revision, self.tree
         self.patch(tool.support.producer, 'build', self.producer_build)
         self.patch(tool.support, 'build_host_pair', self.host_pair_build)
-        self.patch(tool.support.host_pair, 'verify_binary', lambda *a, **k: None)
         self.mutate = lambda stage: None
         self.patch(tool.source, 'ROOT', self.repo)
         self.patch(tool.source, 'head', lambda: (self.revision, self.tree))
@@ -203,13 +202,15 @@ class GuiCandidateBuildTests(unittest.TestCase):
         self.assertEqual(json.loads(stream.getvalue())['code'], 'PAIR_CONFIG_PARTIAL')
         self.assertFalse(self.output.exists())
 
-    def test_ci_checker_sanitizes_pair_build_errors(self):
-        # Why: a mismatched embedded pair config must use the checker failure boundary, not expose a traceback.
-        error = tool.support.host_pair.PairBuildError('PAIR_CONFIG_BINARY_MISMATCH')
+    def test_ci_checker_rejects_assembled_helper_without_recorded_pair_config(self):
+        # The fixture records these bytes as a valid image, but they lack the recorded JSON.
+        self.images['hostPair'] = executable()
         stream = io.StringIO()
-        with patch.object(check, 'run', side_effect=error), \
-                patch.object(sys, 'stderr', stream):
+        with patch.object(sys, 'argv', ['check_mac_gui_candidate_ci.py', str(self.output)]), \
+                contextlib.redirect_stderr(stream):
             self.assertEqual(check.main(), 1)
+        helper = self.output / tool.support.APP / tool.layout.ASSEMBLY_IMAGES['hostPair']
+        self.assertEqual(helper.read_bytes(), self.images['hostPair'])
         self.assertEqual(stream.getvalue(), 'MAC_GUI_CANDIDATE_BUILD_FAILED PAIR_CONFIG_BINARY_MISMATCH\n')
 
     @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits required')
@@ -310,8 +311,7 @@ class GuiCandidateBuildTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check.validate(bad, self.revision, self.tree)
 
-    def test_ci_rejects_pair_config_tampering_or_assembled_bytes_that_do_not_match(self):
-        # Why: the candidate record and assembled helper must retain the same exact embedded configuration.
+    def test_ci_rejects_inconsistent_helper_build_records(self):
         record = tool.build(self.output)
         bad = copy.deepcopy(record)
         bad['hostPairBuild']['pairConfigSha256'] = '0' * 64

@@ -152,19 +152,25 @@ def validate_record(record, revision, tree):
 
 
 def verify_binary(path, record):
-    require(inspect_image(path) == record['image'], 'PAIR_IMAGE_RECORD_MISMATCH')
+    verify_binary_bytes(image.read_regular(path, LIMIT), record)
+
+
+def verify_binary_bytes(binary, record):
+    require(_image_record(binary) == record['image'], 'PAIR_IMAGE_RECORD_MISMATCH')
     try:
         config_bytes = pair_config_bytes(record['pairConfig'])
         require(record['pairConfigSha256'] == source.digest(config_bytes),
                 'PAIR_CONFIG_HASH_MISMATCH')
     except (KeyError, TypeError):
         raise PairBuildError('PAIR_CONFIG_HASH_MISMATCH') from None
-    binary = image.read_regular(path, LIMIT)
     require(config_bytes in binary, 'PAIR_CONFIG_BINARY_MISMATCH')
 
 
 def inspect_image(path):
-    data = image.read_regular(path, LIMIT)
+    return _image_record(image.read_regular(path, LIMIT))
+
+
+def _image_record(data):
     header = image.macho(data, 'darwin-arm64')
     return {'path': 'tether-host-pair', 'sha256': source.digest(data), 'bytes': len(data),
             'kind': 'mach-o-executable', 'header': header}
@@ -192,7 +198,6 @@ def build(output, configuration=None, *, required_config=False):
             source.require(source_config == pair_config_bytes(empty_config), 'PAIR_CONFIG_SOURCE_INVALID')
             config_path = stage / PAIR_CONFIG_PATH
             config_path.parent.mkdir(parents=True, exist_ok=True)
-            config_path.write_bytes(source_config)
             config_bytes = pair_config_bytes(pair_config)
             config_path.write_bytes(config_bytes)
             env = source.environment(stage / 'cache', 'arm64')

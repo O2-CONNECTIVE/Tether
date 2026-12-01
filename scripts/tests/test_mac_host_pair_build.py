@@ -89,7 +89,7 @@ class HostPairBuildTests(unittest.TestCase):
 
     def test_pair_config_json_has_fixed_keys_order_and_newline(self):
         # Why: one canonical encoding keeps the staged input, record hash, and verifier expectation identical.
-        values = self.config()
+        values = dict(reversed(self.config().items()))
         self.assertEqual(tool.pair_config_bytes(values),
                          b'{"gateway":"https://gateway.example","issuer":"https://issuer.example","clientID":"public-client"}\n')
 
@@ -215,6 +215,15 @@ class HostPairBuildCommandTests(unittest.TestCase):
         self.assertNotIn('goBuildInfo', record)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(set(path.name for path in self.output.iterdir()), {'tether-host-pair', 'BUILD_RECORD.json'})
+
+    def test_verifier_reads_one_image_for_the_record_and_embedded_config(self):
+        binary = self.root / 'tether-host-pair'
+        binary.write_bytes(self.image + self.config_bytes)
+        record = {'pairConfig': self.config, 'pairConfigSha256': tool.source.digest(self.config_bytes),
+                  'image': tool.inspect_image(binary)}
+        with patch.object(tool.image, 'read_regular', wraps=tool.image.read_regular) as read:
+            tool.verify_binary(binary, record)
+        read.assert_called_once_with(binary, tool.LIMIT)
 
     def test_record_rejects_a_pair_config_hash_that_does_not_match_its_values(self):
         # Why: a self-declared pairConfig must not authenticate a different canonical JSON hash.
