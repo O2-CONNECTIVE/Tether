@@ -111,12 +111,12 @@ void test('cleanup uncertainty stays latched after the view is invalidated', asy
     assert.equal(state?.canOff, false);
   } finally { r.controller.dispose(); }
 });
-const eofStatus = { validForMs: 0, canRequestOn: false, canRequestOff: false };
+const expiredStatus = { validForMs: 0, canRequestOn: false, canRequestOff: false };
 for (const { name, before, after, diagnostic } of [
-  { name: 'EOF expires a permitted observation', after: eofStatus, diagnostic: 'RESIDENT_OBSERVATION_EXPIRED' },
-  { name: 'zero validity expires an already disabled observation', before: { canRequestOn: false }, after: eofStatus, diagnostic: 'RESIDENT_OBSERVATION_EXPIRED' },
+  { name: 'EOF expires a permitted observation', after: expiredStatus, diagnostic: 'RESIDENT_OBSERVATION_EXPIRED' },
+  { name: 'zero validity expires an already disabled observation', before: { canRequestOn: false }, after: expiredStatus, diagnostic: 'RESIDENT_OBSERVATION_EXPIRED' },
   { name: 'a permission changes with positive validity', after: { canRequestOn: false }, diagnostic: 'RESIDENT_REVISION_INVALID' },
-  { name: 'registration changes with zero validity', after: { ...eofStatus, registration: 'connecting' }, diagnostic: 'RESIDENT_REVISION_INVALID' },
+  { name: 'registration changes with zero validity', after: { ...expiredStatus, registration: 'connecting' }, diagnostic: 'RESIDENT_REVISION_INVALID' },
 ]) {
   void test(`same revision: ${name}`, async () => {
     let observation = sample(before);
