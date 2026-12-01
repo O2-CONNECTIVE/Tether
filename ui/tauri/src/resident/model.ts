@@ -26,6 +26,12 @@ const keys = (v: Record<string, unknown>, names: string) => Object.keys(v).sort(
 const integer = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 const oneOf = <T extends string>(v: unknown, values: readonly T[]): v is T => typeof v === 'string' && values.includes(v as T);
 const isIntent = (v: unknown): v is Intent => oneOf(v, ['on', 'off']);
+export function matchesSameRevision(previous: Observation, next: Observation): boolean {
+  // Rust preserves the observation on EOF but withdraws validity and both actions.
+  const expired = next.validForMs === 0 && !next.canRequestOn && !next.canRequestOff;
+  const expected = expired ? { ...previous, canRequestOn: false, canRequestOff: false } : previous;
+  return JSON.stringify({ ...next, validForMs: 0 }) === JSON.stringify({ ...expected, validForMs: 0 });
+}
 export function decodeStatus(value: unknown): ResidentStatus | undefined {
   if (!record(value) || value.protocolVersion !== 1) return;
   if (value.source === 'unsupported' && keys(value, 'protocolVersion,source')) return { source: 'unsupported' };
@@ -58,7 +64,9 @@ export function decodeStatus(value: unknown): ResidentStatus | undefined {
     if (registration !== 'needs_action' || !oneOf(value.registrationReason, ['identity_refused', 'connection_occupied', 'gateway_refused'])) return;
     registrationReason = value.registrationReason;
   } else if (registration === 'needs_action') return;
-  if (registration === 'needs_action' && (standby !== 'on' || work !== 'idle' || cleanup !== 'confirmed' || canRequestOn || !canRequestOff)) return;
+  // A needs-action observation permits OFF while it is valid.
+  if (registration === 'needs_action' && (standby !== 'on' || work !== 'idle' || cleanup !== 'confirmed'
+    || canRequestOn || (validForMs > 0 && !canRequestOff))) return;
   let transition: Transition | null = null;
   if (value.transition !== null) {
     const t = value.transition;

@@ -1,4 +1,4 @@
-import { decodePairingResponse, decodeReceipt, decodeStatus, type Intent, type Observation,
+import { decodePairingResponse, decodeReceipt, decodeStatus, matchesSameRevision, type Intent, type Observation,
   type RequestIntent, type ResidentStartup, type StandbyHours } from './model.ts';
 import { canRequestPairing, initialResidentState, pairingTimeoutMs, startupWaitMs, type ResidentControllerOptions } from './state.ts';
 import { callWithTimeout } from './call-with-timeout.ts';
@@ -79,8 +79,10 @@ export function createResidentController({ invoke, pairingInvoke, onChange, now 
         return;
       }
       startup = null;
-      if (next.revision < revision || (next.revision === revision && observation
-        && JSON.stringify({ ...next, validForMs: 0 }) !== JSON.stringify({ ...observation, validForMs: 0 }))) return fail('RESIDENT_REVISION_INVALID');
+      if (next.revision < revision
+        || (next.revision === revision && observation && !matchesSameRevision(observation, next))) {
+        return fail('RESIDENT_REVISION_INVALID');
+      }
       if (next.cleanup === 'unknown') return fail('RESIDENT_CLEANUP_UNKNOWN', true);
       const observedUntil = started + next.validForMs;
       if (received >= observedUntil) return fail('RESIDENT_OBSERVATION_EXPIRED');

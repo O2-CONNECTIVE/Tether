@@ -105,6 +105,37 @@ void test('hidden menu stop refuses stale, unconfirmed, unavailable and already 
   }
 });
 
+const needsAction = on({ registration: 'needs_action', registrationReason: 'identity_refused' });
+for (const [name, initial, validForMs, canRequestOff, diagnostic] of [
+  ['expires a needs-action observation after EOF', needsAction, 0, false, 'RESIDENT_OBSERVATION_EXPIRED'],
+  ['rejects a fresh needs-action observation without OFF', needsAction, 3000, false, 'RESIDENT_INVALID_RESPONSE'],
+  ['rejects an expired needs-action observation still allowing OFF', needsAction, 0, true, 'RESIDENT_INVALID_RESPONSE'],
+  ['expires an extendable observation after EOF', on({ standbyUntil: 1_900_000_000_000 }), 0, false, 'RESIDENT_OBSERVATION_EXPIRED'],
+] as const) {
+  void test(`menu stop ${name}`, async () => {
+    let observation = initial;
+    let writes = 0;
+    const r = capture(command => {
+      if (command === 'get_resident_status') return Promise.resolve(observation);
+      writes++;
+      return Promise.resolve(undefined);
+    });
+    try {
+      await r.controller.refresh();
+      assert.equal(r.last()?.canOff, true);
+      assert.equal(r.last()?.canExtend, initial.standbyUntil !== null);
+      observation = { ...observation, validForMs, canRequestOff };
+      await r.controller.stopFromMenu();
+      assert.equal(r.last()?.diagnostic, diagnostic);
+      assert.equal(r.last()?.observation, null);
+      assert.equal(r.last()?.canOn, false);
+      assert.equal(r.last()?.canOff, false);
+      assert.equal(r.last()?.canExtend, false);
+      assert.equal(writes, 0);
+    } finally { r.controller.dispose(); }
+  });
+}
+
 void test('visible menu stop keeps an OFF rejection and does not retry the request', async () => {
   let reads = 0;
   const requests: Parameters<ResidentInvoke>[1]['request'][] = [];
