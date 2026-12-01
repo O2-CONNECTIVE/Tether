@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -321,7 +322,13 @@ func (g *Gateway) initialize(w http.ResponseWriter, p *principal, body []byte) {
 		return
 	}
 	if g.metadataURL != "" {
-		mcp.SetToolOAuthSecurityScopes(strings.Fields(oauthConsentedScopes))
+		scopes := strings.Fields(oauthConsentedScopes)
+		// A required scope the consent lacks is declared too, so a token from
+		// the reconnect still passes the scope check.
+		if required := g.verifier.Scope(); required != "" && !slices.Contains(scopes, required) {
+			scopes = append(scopes, required)
+		}
+		mcp.SetToolOAuthSecurityScopes(scopes)
 	}
 	reply := mcp.Handle(body)
 	if !reply.Initialized {

@@ -274,9 +274,8 @@ func authorizationCodeSessionStart(raw json.RawMessage) time.Time {
 		if !ok || method != "oauth_provider/authorization_code" {
 			continue
 		}
-		seconds, err := strconv.ParseInt(strings.TrimSpace(string(fields["timestamp"])), 10, 64)
-		if err == nil {
-			return time.Unix(seconds, 0)
+		if created, ok := numericDate(fields["timestamp"]); ok {
+			return created
 		}
 	}
 	return time.Time{}

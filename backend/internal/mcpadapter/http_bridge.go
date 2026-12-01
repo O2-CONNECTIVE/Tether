@@ -314,9 +314,9 @@ func (s *HTTPSession) withToolOAuthSecuritySchemes(tools []any) []any {
 			decorated[i] = raw
 			continue
 		}
-		copy := make(map[string]any, len(tool)+1)
+		cloned := make(map[string]any, len(tool)+1)
 		for key, value := range tool {
-			copy[key] = value
+			cloned[key] = value
 		}
 		meta := map[string]any{}
 		if existing, ok := tool["_meta"].(map[string]any); ok {
@@ -324,10 +324,10 @@ func (s *HTTPSession) withToolOAuthSecuritySchemes(tools []any) []any {
 				meta[key] = value
 			}
 		}
-		copy["securitySchemes"] = s.toolOAuthSecuritySchemes()
+		cloned["securitySchemes"] = s.toolOAuthSecuritySchemes()
 		meta["securitySchemes"] = s.toolOAuthSecuritySchemes()
-		copy["_meta"] = meta
-		decorated[i] = copy
+		cloned["_meta"] = meta
+		decorated[i] = cloned
 	}
 	return decorated
 }

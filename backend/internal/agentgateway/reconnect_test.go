@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/O2-CONNECTIVE/rescue-host/backend/internal/agentgateway"
 )
 
 // The IdP ends an OAuth session 720h after it was created, and ChatGPT then
@@ -24,10 +26,13 @@ var consentedScopes = []any{"openid", "email", "offline_access"}
 
 // sessionToken is an IdP access token whose OAuth session ends after left.
 func sessionToken(t *testing.T, subject string, left time.Duration) string {
-	created := time.Now().Add(left - sessionTimebox).Unix()
+	return sessionTokenAt(t, subject, time.Now().Add(left-sessionTimebox))
+}
+
+func sessionTokenAt(t *testing.T, subject string, created time.Time) string {
 	return amrToken(t, subject, []any{
 		map[string]any{"method": "password", "timestamp": time.Now().Add(-time.Hour).Unix()},
-		map[string]any{"method": authorizationCode, "timestamp": created},
+		map[string]any{"method": authorizationCode, "timestamp": created.Unix()},
 	})
 }
 
@@ -115,6 +120,20 @@ func TestDiscoverySessionAsksToReconnectWithinThreeDays(t *testing.T) {
 	assertReconnect(t, "discovery call", r.callerWith(sessionToken(t, subjects[0], time.Hour)).call("rescue_start", map[string]any{}))
 }
 
+// The card appears once less than 72h remain, not at exactly 72h. The
+// gateway clock is fixed so the boundary is exact.
+func TestReconnectStartsOnceLessThanThreeDaysRemain(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	r := newModeRig(t, agentgateway.Config{Verifier: verifier(t), Clock: func() time.Time { return now }})
+	edge := now.Add(72*time.Hour - sessionTimebox)
+	exactly := r.callerWith(sessionTokenAt(t, subjects[0], edge))
+	res := r.do(http.MethodPost, exactly.bearer, exactly.sid, rpc(7, "tools/call", map[string]any{"name": "rescue_start", "arguments": map[string]any{}}), nil)
+	if _, isResult := res.message["result"]; isResult || res.message["error"] == nil {
+		t.Fatalf("exactly 72h left = %d %s, want the usual argument error", res.status, res.body)
+	}
+	assertReconnect(t, "one second less", r.callerWith(sessionTokenAt(t, subjects[1], edge.Add(-time.Second))).call("rescue_start", map[string]any{}))
+}
+
 // Tokens whose amr has no authorization_code entry, or no amr at all, keep
 // today's behaviour even when other amr entries are old.
 func TestTokensWithoutAuthorizationCodeKeepToolCalls(t *testing.T) {
@@ -133,9 +152,10 @@ func TestTokensWithoutAuthorizationCodeKeepToolCalls(t *testing.T) {
 
 // ChatGPT shows the reconnect card only for tools that declare oauth2. The
 // scopes are the ones the tether ChatGPT connector holds consent for in the
-// IdP, so a reconnect asks for nothing new.
+// IdP, so a reconnect asks for nothing new, plus the verifier's required
+// scope (this rig requires testScope) so the new token passes the check.
 func TestToolsDeclareOAuthSecuritySchemes(t *testing.T) {
-	want := []any{map[string]any{"type": "oauth2", "scopes": consentedScopes}}
+	want := []any{map[string]any{"type": "oauth2", "scopes": append(append([]any{}, consentedScopes...), testScope)}}
 	for name, approved := range map[string]bool{"route": true, "discovery": false} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, 0)
@@ -156,5 +176,25 @@ func TestToolsDeclareOAuthSecuritySchemes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// In Access mode the edge owns OAuth, so tools declare no scheme.
+func TestAccessModeToolsDeclareNoSecuritySchemes(t *testing.T) {
+	r := newAccessRig(t)
+	c := r.caller(0)
+	list := r.do(http.MethodPost, c.bearer, c.sid, rpc(1, "tools/list", nil), nil)
+	tools, _ := list.message["result"].(map[string]any)["tools"].([]any)
+	if list.status != http.StatusOK || len(tools) == 0 {
+		t.Fatalf("tools/list = %d %s", list.status, list.body)
+	}
+	for _, raw := range tools {
+		tool := raw.(map[string]any)
+		if _, ok := tool["securitySchemes"]; ok {
+			t.Fatalf("%v declares securitySchemes in Access mode", tool["name"])
+		}
+		if meta, ok := tool["_meta"].(map[string]any); ok && meta["securitySchemes"] != nil {
+			t.Fatalf("%v declares _meta.securitySchemes in Access mode", tool["name"])
+		}
 	}
 }
