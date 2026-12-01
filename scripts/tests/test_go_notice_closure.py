@@ -16,6 +16,7 @@ import build_mac_sealed_producer as builder
 import build_mac_host_pair as host_pair
 import collect_go_licenses as licenses
 import package_mac_agent as mac
+import verify_go_notice_closure as tool
 from go_ci import product_files_for
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -287,6 +288,15 @@ class GoNoticeClosureTests(unittest.TestCase):
         self.rejected('GO_NOTICE_HOST_PAIR_IMAGE_HASH_MISMATCH', '--host-pair-sha256', '0'*64)
         (self.producer / 'resident-pipe').write_bytes(self.image + b'PRIVATE')
         self.rejected('GO_NOTICE_IMAGE_HASH_MISMATCH')
+
+    def test_notice_verification_reads_the_host_pair_image_once(self):
+        with patch.object(mac, 'read_regular', wraps=mac.read_regular) as read:
+            tool.verify(self.producer, self.host_pair, self.notices, self.module, SOURCE,
+                        sha(self.record_bytes), sha(self.image),
+                        sha(self.host_pair_record_bytes), sha(self.host_pair_image))
+        binary = self.host_pair / 'tether-host-pair'
+        self.assertEqual([args for args, _ in read.call_args_list if args[0] == binary],
+                         [(binary, mac.BINARY_LIMIT)])
 
     def test_pair_embedded_config_must_match_the_recorded_values(self):
         # Why: notice closure must verify the bytes in the helper, not only its self-declared record.

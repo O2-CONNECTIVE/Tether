@@ -162,7 +162,7 @@ def verify(producer_root, host_pair_root, notices_root, module_root, source,
     pair_selected = check_host_pair_record(pair_record, source, locks, host_pair_image, host_pair_sha)
     host_pair_selected_count = len(pair_selected)
     try:
-        host_pair.verify_binary(host_pair_root / 'tether-host-pair', pair_record)
+        host_pair.verify_binary_bytes(host_pair_image, pair_record)
     except (host_pair.PairBuildError, builder.source.BuildError):
         raise NoticeError('GO_NOTICE_HOST_PAIR_CONFIG_MISMATCH') from None
     selected |= pair_selected

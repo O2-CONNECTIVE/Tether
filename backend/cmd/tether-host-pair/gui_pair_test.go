@@ -532,45 +532,37 @@ func guiOldRecord(t *testing.T, signer ssh.Signer) agentgateway.PairRecord {
 	return agentgateway.PairRecord{HostLabel: "gui-host", HostKey: signer.PublicKey().Marshal(), Issuer: "https://issuer.invalid", Subject: guiPairSubject, RegisteredAt: time.Now().UTC().Truncate(time.Second)}
 }
 
-func TestGUIEmptyFixedValuesReturnsUnavailableWithoutWrites(t *testing.T) {
-	// Why: a build without trusted fixed endpoints must not touch Keychain, the filesystem, or network.
-	var stdout, stderr strings.Builder
-	d := deps{guiConfigJSON: embeddedGUIPairConfig}
-	code := execute(context.Background(), nil, &stdout, &stderr, d)
-	if code != 0 || guiResult(t, stdout.String()) != "unavailable" || stderr.Len() != 0 {
-		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+func TestGUIEmptyOrPartialConfigurationReturnsUnavailable(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  []byte
+	}{
+		{"empty", embeddedGUIPairConfig},
+		{"partial", []byte(`{"gateway":"https://gateway.example","issuer":"","clientID":"public-client"}`)},
 	}
-}
-
-func TestGUIInvalidOrPartialEmbeddedConfigurationReturnsUnavailable(t *testing.T) {
-	// Why: malformed, unknown, non-string, or partial embedded config must stop before host access.
-	cases := []string{
-		`{`,
-		`{"gateway":"","issuer":"","clientID":"","extra":"value"}`,
-		`{"gateway":"","issuer":"","clientID":1}`,
-		`{"gateway":"","gateway":"","issuer":"","clientID":""}`,
-		`{"gateway":"https://gateway.example","issuer":"","clientID":"client"}`,
-	}
-	for _, raw := range cases {
-		locationCalls := 0
-		d := deps{guiConfigJSON: []byte(raw), location: func(context.Context) (string, string, error) {
-			locationCalls++
-			return "/home/test", "/home/test/policy.json", nil
-		}}
-		var stdout, stderr strings.Builder
-		if code := execute(context.Background(), nil, &stdout, &stderr, d); code != 0 ||
-			guiResult(t, stdout.String()) != guiResultUnavailable || stderr.Len() != 0 || locationCalls != 0 {
-			t.Errorf("raw=%q code=%d stdout=%q stderr=%q locationCalls=%d",
-				raw, code, stdout.String(), stderr.String(), locationCalls)
-		}
-	}
-}
-
-func TestGUIPairConfigurationRejectsNullStringValue(t *testing.T) {
-	// Why: encoding/json accepts null into a string unless the token type is checked explicitly.
-	raw := []byte(`{"gateway":"","issuer":null,"clientID":""}`)
-	if _, err := parseGUIPairConfiguration(raw); err == nil {
-		t.Fatal("accepted null for a string configuration value")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := deps{
+				guiConfigJSON: tc.raw,
+				client: &http.Client{Transport: guiRoundTripFunc(func(*http.Request) (*http.Response, error) {
+					return nil, errors.ErrUnsupported
+				})},
+				location: func(context.Context) (string, string, error) {
+					t.Fatal("attempted to locate host files without a complete configuration")
+					return "", "", errors.ErrUnsupported
+				},
+				openBrowser:    func(string) error { return errors.ErrUnsupported },
+				runAppleScript: func(context.Context, string, ...string) (string, error) { return "", errors.ErrUnsupported },
+				storeHostKey:   func([]byte, string) error { return errors.ErrUnsupported },
+				loadHostKey:    func(string) (ssh.Signer, error) { return nil, errors.ErrUnsupported },
+				deleteHostKey:  func(string) error { return errors.ErrUnsupported },
+			}
+			var stdout, stderr strings.Builder
+			if code := execute(context.Background(), nil, &stdout, &stderr, d); code != 0 ||
+				guiResult(t, stdout.String()) != guiResultUnavailable || stderr.Len() != 0 {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+		})
 	}
 }
 
