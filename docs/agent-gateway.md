@@ -55,7 +55,7 @@ gatewayはtokenを検証するだけで、authorization server、CA、token発�
 - 公開されたnative Workerでは、クライアントはtokenなしの`POST /mcp`に対する`401`と`resource_metadata` challengeから発見を始めます。
 - クライアントはchallengeのURLからRFC 9728 metadataを取得し、`authorization_servers`でOAuth認可サーバーを発見します。
 - OAuth認可後、クライアントは`Authorization: Bearer`付きで`/mcp`を再要求し、Go gatewayがtokenを検証します。
-- OAuth bearer方式のtools/listでは、各toolに`openid`・`email`・`offline_access`を要求するOAuth 2.0 security schemeを付けます。
+- OAuth bearer方式のtools/listでは、各toolの`_meta.securitySchemes`に`openid`・`email`・`offline_access`を要求するOAuth 2.0 security schemeを付けます。top-levelには置きません（常駐CLIは未知のtool memberを拒否するため）。
 - IdPの`auth.sessions`は作成から720時間で期限となり、残り72時間未満のtools/callには、toolを実行せず再接続を促す200 result（`_meta["mcp/www_authenticate"]`付き）を返します。
 
 ### Cloudflare Access assertion方式（`cloudflare_access`）

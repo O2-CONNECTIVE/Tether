@@ -111,7 +111,9 @@ func (s *HTTPSession) Close() {
 }
 
 // SetToolOAuthSecurityScopes adds OAuth security schemes to every tool in
-// tools/list. Call once after construction and before publishing the session.
+// tools/list, under _meta only: Tether's own clients refuse unknown top-level
+// tool members, and ChatGPT reads _meta.securitySchemes. Call once after
+// construction and before publishing the session.
 func (s *HTTPSession) SetToolOAuthSecurityScopes(scopes []string) {
 	s.toolOAuthScopes = append([]string(nil), scopes...)
 }
@@ -324,7 +326,6 @@ func (s *HTTPSession) withToolOAuthSecuritySchemes(tools []any) []any {
 				meta[key] = value
 			}
 		}
-		cloned["securitySchemes"] = s.toolOAuthSecuritySchemes()
 		meta["securitySchemes"] = s.toolOAuthSecuritySchemes()
 		cloned["_meta"] = meta
 		decorated[i] = cloned

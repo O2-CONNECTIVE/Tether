@@ -171,7 +171,8 @@ func TestToolsDeclareOAuthSecuritySchemes(t *testing.T) {
 			for _, raw := range tools {
 				tool := raw.(map[string]any)
 				meta, _ := tool["_meta"].(map[string]any)
-				if !reflect.DeepEqual(tool["securitySchemes"], want) || meta == nil || !reflect.DeepEqual(meta["securitySchemes"], want) {
+				// Only under _meta: the resident CLI refuses unknown top-level members.
+				if _, top := tool["securitySchemes"]; top || meta == nil || !reflect.DeepEqual(meta["securitySchemes"], want) {
 					t.Fatalf("%v: securitySchemes = %v, _meta = %v", tool["name"], tool["securitySchemes"], tool["_meta"])
 				}
 			}
